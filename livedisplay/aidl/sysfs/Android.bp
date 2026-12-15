@@ -28,7 +28,9 @@ cc_binary {
     vendor: true,
     relative_install_path: "hw",
     init_rc: ["vendor.lineage.livedisplay-service.sysfs.rc"],
-    vintf_fragments: select(soong_config_variable("livedisplay_sysfs", "enable_ab"), {
+    // camellia HBM: SE is enabled unconditionally in this fork.
+    vintf_fragments: ["vendor.lineage.livedisplay-service.sysfs-se.xml"] +
+        select(soong_config_variable("livedisplay_sysfs", "enable_ab"), {
         true: ["vendor.lineage.livedisplay-service.sysfs-ab.xml"],
         default: [],
     }) + select(soong_config_variable("livedisplay_sysfs", "enable_ac"), {
@@ -50,7 +52,11 @@ cc_binary {
         true: ["vendor.lineage.livedisplay-service.sysfs-se.xml"],
         default: [],
     }),
-    cflags: select(soong_config_variable("livedisplay_sysfs", "enable_ab"), {
+    cflags: [
+        "-DSE_PATH=\"/sys/devices/platform/14000000.dispsys_config/mtk_fb_hbm\"",
+        // level 1 is the NORMAL 21.8mA current (a visual no-op); 3 = 27.4mA
+        "-DSE_ENABLED_VALUE=3",
+    ] + select(soong_config_variable("livedisplay_sysfs", "enable_ab"), {
         true: ["-DENABLE_AB=true"],
         default: ["-DENABLE_AB=false"],
     }) + select(soong_config_variable("livedisplay_sysfs", "enable_ac"), {
@@ -70,9 +76,13 @@ cc_binary {
         default: ["-DENABLE_RE=false"],
     }) + select(soong_config_variable("livedisplay_sysfs", "enable_se"), {
         true: ["-DENABLE_SE=true"],
-        default: ["-DENABLE_SE=false"],
+        // camellia: SE (panel HBM) is enabled by default in this fork
+        default: ["-DENABLE_SE=true"],
     }) + select(soong_config_variable("livedisplay_sysfs", "se_path"), {
         any @ flag_val: ["-DSE_PATH=\"" + flag_val + "\""],
+        default: [],
+    }) + select(soong_config_variable("livedisplay_sysfs", "se_value"), {
+        any @ flag_val: ["-DSE_ENABLED_VALUE=" + flag_val],
         default: [],
     }) + select(soong_config_variable("livedisplay_sysfs", "sre_path"), {
         any @ flag_val: ["-DSRE_PATH=\"" + flag_val + "\""],
