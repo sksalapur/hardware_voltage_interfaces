@@ -31,7 +31,9 @@
 #include <utils/Trace.h>
 
 #include <atomic>
+#include <type_traits>
 
+#include "AdpfMtkBridge.h"
 #include "GpuCalculationHelpers.h"
 #include "tests/mocks/MockHintManager.h"
 #include "tests/mocks/MockPowerSessionManager.h"
@@ -63,6 +65,16 @@ static inline int64_t ns_to_100us(int64_t ns) {
 static constexpr int32_t kTargetDurationChangeThreshold = 30;  // Percentage change threshold
 static const char kHINTNAME_APP_FIRST_FRAME[] = "PER_ADPF_SESSION_FIRST_FRAME";
 static const char kHINTNAME_SYS_FIRST_FRAME[] = "ALL_ADPF_SESSIONS_FIRST_FRAME";
+
+template <class HintManagerT, class PowerSessionManagerT>
+constexpr bool isRealPowerHintSession() {
+#if defined(__aarch64__)
+    return std::is_same_v<HintManagerT, ::android::perfmgr::HintManager> &&
+           std::is_same_v<PowerSessionManagerT, PowerSessionManager<>>;
+#else
+    return false;
+#endif
+}
 
 }  // namespace
 
@@ -191,6 +203,9 @@ PowerHintSession<HintManagerT, PowerSessionManagerT>::PowerHintSession(
 
     mPSManager->voteSet(mSessionId, AdpfVoteType::CPU_VOTE_DEFAULT, adpfConfig->mUclampMinInit,
                         kUclampMax, std::chrono::steady_clock::now(), mDescriptor->targetNs);
+    if constexpr (isRealPowerHintSession<HintManagerT, PowerSessionManagerT>()) {
+        AdpfMtkBridge::getInstance().createSession(mSessionId, tgid, uid, threadIds, durationNs);
+    }
     ALOGV("PowerHintSession created: %s", mDescriptor->toString().c_str());
 }
 
@@ -268,6 +283,9 @@ ndk::ScopedAStatus PowerHintSession<HintManagerT, PowerSessionManagerT>::pause()
     mDescriptor->is_active.store(false);
     mPSManager->pause(mSessionId);
     mPSManager->setThreadsFromPowerSession(mSessionId, {});
+    if constexpr (isRealPowerHintSession<HintManagerT, PowerSessionManagerT>()) {
+        AdpfMtkBridge::getInstance().pause(mSessionId);
+    }
     ATRACE_INT(mAppDescriptorTrace->trace_active.c_str(), false);
     ATRACE_INT(mAppDescriptorTrace->trace_min.c_str(), 0);
     return ndk::ScopedAStatus::ok();
@@ -287,6 +305,9 @@ ndk::ScopedAStatus PowerHintSession<HintManagerT, PowerSessionManagerT>::resume(
     mDescriptor->is_active.store(true);
     // resume boost
     mPSManager->resume(mSessionId);
+    if constexpr (isRealPowerHintSession<HintManagerT, PowerSessionManagerT>()) {
+        AdpfMtkBridge::getInstance().resume(mSessionId);
+    }
     ATRACE_INT(mAppDescriptorTrace->trace_active.c_str(), true);
     ATRACE_INT(mAppDescriptorTrace->trace_min.c_str(), mDescriptor->pidControlVariable);
     return ndk::ScopedAStatus::ok();
@@ -302,6 +323,9 @@ ndk::ScopedAStatus PowerHintSession<HintManagerT, PowerSessionManagerT>::close()
     // Remove the session from PowerSessionManager first to avoid racing.
     mPSManager->removePowerSession(mSessionId);
     mDescriptor->is_active.store(false);
+    if constexpr (isRealPowerHintSession<HintManagerT, PowerSessionManagerT>()) {
+        AdpfMtkBridge::getInstance().close(mSessionId);
+    }
 
     if (mProcTag != ProcessTag::DEFAULT) {
         HintManager::GetInstance()->UnregisterAdpfUpdateEvent(toString(mProcTag), &mOnAdpfUpdate);
@@ -341,6 +365,9 @@ ndk::ScopedAStatus PowerHintSession<HintManagerT, PowerSessionManagerT>::updateT
     mDescriptor->targetNs = std::chrono::nanoseconds(targetDurationNanos);
     mPSManager->updateTargetWorkDuration(mSessionId, AdpfVoteType::CPU_VOTE_DEFAULT,
                                          mDescriptor->targetNs);
+    if constexpr (isRealPowerHintSession<HintManagerT, PowerSessionManagerT>()) {
+        AdpfMtkBridge::getInstance().updateTargetWorkDuration(mSessionId, targetDurationNanos);
+    }
     ATRACE_INT(mAppDescriptorTrace->trace_target.c_str(), targetDurationNanos);
 
     return ndk::ScopedAStatus::ok();
@@ -455,6 +482,9 @@ ndk::ScopedAStatus PowerHintSession<HintManagerT, PowerSessionManagerT>::reportA
     mLastUpdatedTime = std::chrono::steady_clock::now();
 
     mPSManager->disableBoosts(mSessionId);
+    if constexpr (isRealPowerHintSession<HintManagerT, PowerSessionManagerT>()) {
+        AdpfMtkBridge::getInstance().reportActualWorkDuration(mSessionId, actualDurations);
+    }
 
     if (!adpfConfig->mPidOn) {
         updatePidControlVariable(adpfConfig->mUclampMinHigh);
@@ -625,6 +655,9 @@ ndk::ScopedAStatus PowerHintSession<HintManagerT, PowerSessionManagerT>::sendHin
                 return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
         }
         mLastUpdatedTime = std::chrono::steady_clock::now();
+        if constexpr (isRealPowerHintSession<HintManagerT, PowerSessionManagerT>()) {
+            AdpfMtkBridge::getInstance().sendHint(mSessionId, hint);
+        }
     }
     // Don't hold a lock (mPowerHintSession) while DoHint will try to take another
     // lock(NodeLooperThread).
@@ -687,6 +720,9 @@ ndk::ScopedAStatus PowerHintSession<HintManagerT, PowerSessionManagerT>::setThre
     mPSManager->setThreadsFromPowerSession(mSessionId, threadIds);
     // init boost
     updatePidControlVariable(getAdpfProfile()->mUclampMinInit);
+    if constexpr (isRealPowerHintSession<HintManagerT, PowerSessionManagerT>()) {
+        AdpfMtkBridge::getInstance().setThreads(mSessionId, threadIds);
+    }
     return ndk::ScopedAStatus::ok();
 }
 
